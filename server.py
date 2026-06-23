@@ -4,6 +4,7 @@ import hashlib
 import logging
 import os
 import secrets
+from datetime import datetime, timezone, timedelta
 
 import httpx
 from dotenv import load_dotenv
@@ -11,7 +12,13 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from google_auth_oauthlib.flow import Flow
 
-from database import update_user_sheet_id, update_user_tokens
+from database import (
+    delete_oauth_flow,
+    get_oauth_flow,
+    set_oauth_flow_verifier,
+    update_user_sheet_id,
+    update_user_tokens,
+)
 from google_services import create_user_sheet
 
 load_dotenv()
@@ -31,6 +38,8 @@ SCOPES = [
     "https://www.googleapis.com/auth/spreadsheets",
     "https://www.googleapis.com/auth/drive.file",
 ]
+
+OAUTH_FLOW_TTL = timedelta(minutes=15)
 
 _SUCCESS_HTML = """
 <!DOCTYPE html>
@@ -93,19 +102,35 @@ def _make_code_challenge(verifier: str) -> str:
     return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
 
 
+def _flow_expired(flow_row: dict) -> bool:
+    created = datetime.fromisoformat(flow_row["created_at"])
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    return datetime.now(timezone.utc) - created > OAUTH_FLOW_TTL
+
+
 @app.get("/oauth/start")
-async def oauth_start(chat_id: int):
+async def oauth_start(token: str):
+    flow_row = await get_oauth_flow(token)
+    if not flow_row or _flow_expired(flow_row):
+        if flow_row:
+            await delete_oauth_flow(token)
+        return HTMLResponse(
+            _ERROR_HTML.format(
+                message="Link inválido o expirado. Pedí uno nuevo desde Telegram."
+            ),
+            status_code=400,
+        )
+
     code_verifier = _make_code_verifier()
     code_challenge = _make_code_challenge(code_verifier)
+    await set_oauth_flow_verifier(token, code_verifier)
 
     flow = _build_flow()
-    # Encode chat_id + code_verifier in state — survives server restarts
-    state = f"{chat_id}:{code_verifier}"
-
     auth_url, _ = flow.authorization_url(
         access_type="offline",
         include_granted_scopes="true",
-        state=state,
+        state=token,
         prompt="consent",
         code_challenge=code_challenge,
         code_challenge_method="S256",
@@ -124,15 +149,18 @@ async def oauth_callback(request: Request):
             status_code=400,
         )
 
-    # Decode chat_id and code_verifier from state
-    try:
-        chat_id_str, code_verifier = state.split(":", 1)
-        chat_id = int(chat_id_str)
-    except (ValueError, AttributeError):
+    flow_row = await get_oauth_flow(state)
+    if not flow_row or not flow_row.get("code_verifier") or _flow_expired(flow_row):
+        if flow_row:
+            await delete_oauth_flow(state)
         return HTMLResponse(
-            _ERROR_HTML.format(message="Estado inválido. Pedí el link de nuevo."),
+            _ERROR_HTML.format(message="Estado inválido o expirado. Pedí el link de nuevo."),
             status_code=400,
         )
+
+    chat_id = flow_row["chat_id"]
+    code_verifier = flow_row["code_verifier"]
+    await delete_oauth_flow(state)  # uso único
 
     loop = asyncio.get_running_loop()
     try:
