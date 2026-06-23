@@ -151,6 +151,7 @@ async def oauth_callback(request: Request):
 
     flow_row = await get_oauth_flow(state)
     if not flow_row or not flow_row.get("code_verifier") or _flow_expired(flow_row):
+        logger.warning("OAuth callback with invalid/expired/incomplete state")
         if flow_row:
             await delete_oauth_flow(state)
         return HTMLResponse(
