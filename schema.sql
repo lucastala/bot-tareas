@@ -27,3 +27,21 @@ CREATE POLICY "Service role full access"
     FOR ALL
     USING (true)
     WITH CHECK (true);
+
+-- ── OAuth flows ─────────────────────────────────────────────────────────────
+-- Estado efímero del flujo OAuth. El bot inserta una fila con un token opaco
+-- ligado al chat_id; el servidor la consume y la borra (uso único).
+CREATE TABLE IF NOT EXISTS public.oauth_flows (
+    token         TEXT          PRIMARY KEY,
+    chat_id       BIGINT        NOT NULL,
+    code_verifier TEXT,
+    created_at    TIMESTAMPTZ   NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE public.oauth_flows ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "Service role full access oauth_flows"
+    ON public.oauth_flows
+    FOR ALL
+    USING (true)
+    WITH CHECK (true);

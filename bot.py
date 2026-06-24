@@ -18,7 +18,7 @@ from telegram.ext import (
     filters,
 )
 
-from database import create_user, get_user
+from database import create_oauth_flow, create_user, get_user
 from google_services import (
     add_task,
     create_event,
@@ -572,6 +572,13 @@ async def handle_delete_event(update: Update, context: ContextTypes.DEFAULT_TYPE
         await query.edit_message_text("⚠️ No se pudo eliminar el evento.")
 
 
+# ── OAuth URL helper ──────────────────────────────────────────────────────────
+
+async def _make_oauth_url(chat_id: int) -> str:
+    token = await create_oauth_flow(chat_id)
+    return f"{BASE_URL}/oauth/start?token={token}"
+
+
 # ── Main handlers ─────────────────────────────────────────────────────────────
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -587,7 +594,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         return
 
     if not user.get("access_token"):
-        oauth_url = f"{BASE_URL}/oauth/start?chat_id={chat_id}"
+        oauth_url = await _make_oauth_url(chat_id)
         await message.reply_text(
             f"⚠️ Todavía no conectaste tu cuenta de Google.\n\n"
             f"Completá la configuración aquí:\n{oauth_url}"
@@ -646,7 +653,7 @@ async def _start_onboarding(update: Update) -> None:
     if not await get_user(chat_id):
         await create_user(chat_id, nombre)
 
-    oauth_url = f"{BASE_URL}/oauth/start?chat_id={chat_id}"
+    oauth_url = await _make_oauth_url(chat_id)
     await update.message.reply_text(
         f"👋 ¡Hola {nombre}! Bienvenido a tu asistente personal.\n\n"
         f"Para empezar, necesito conectar tu cuenta de Google. "
